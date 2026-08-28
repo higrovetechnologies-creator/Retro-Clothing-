@@ -10,116 +10,62 @@ export default function Hero() {
   const sectionRef = useRef(null);
   const videoRef = useRef(null);
 
-  /*
-   * ============================================================
-   * HERO SCROLL
-   *
-   * Initial:
-   *     RETRO
-   *
-   * 1st scroll:
-   *     LUXURY
-   *     MADE AFFORDABLE
-   *
-   * Next scroll:
-   *     Luxury slowly moves upward
-   *
-   * End:
-   *     Normal Home Content
-   * ============================================================
-   */
-
   const { scrollYProgress } = useScroll({
     target: sectionRef,
     offset: ["start start", "end end"],
   });
 
-  /*
-   * ============================================================
-   * HERO STAGE
-   *
-   * 0 = Retro
-   * 1 = Luxury
-   *
-   * Luxury remains after Retro.
-   * ============================================================
-   */
-
   const [heroStage, setHeroStage] = useState(0);
+
+  /* ============================================================
+     STAGE
+     ============================================================ */
 
   useEffect(() => {
     const unsubscribe = scrollYProgress.on(
       "change",
       (progress) => {
-        /*
-         * Luxury starts at roughly 20% scroll.
-         * This keeps your half-scroll feeling responsive.
-         */
-        if (progress < 0.20) {
-          setHeroStage(0);
-        } else {
-          setHeroStage(1);
-        }
+        setHeroStage(progress < 0.20 ? 0 : 1);
       }
     );
 
-    return () => {
-      unsubscribe();
-    };
+    return () => unsubscribe();
   }, [scrollYProgress]);
 
-  /*
-   * ============================================================
-   * SMOOTH SCROLL CONTROLLED VIDEO
-   *
-   * IMPORTANT:
-   *
-   * Video does NOT autoplay.
-   *
-   * Scroll position determines target video time.
-   *
-   * Instead of directly doing:
-   *
-   *     video.currentTime = progress * duration
-   *
-   * we smoothly interpolate towards the target.
-   *
-   * This reduces visible jumping and seeking.
-   * ============================================================
-   */
+  /* ============================================================
+     SCROLL CONTROLLED VIDEO
+     
+     VIDEO BEHAVES LIKE A KEYFRAME ANIMATION
+
+     Scroll 0%   -> Video 0%
+     Scroll 25%  -> Video 25%
+     Scroll 50%  -> Video 50%
+     Scroll 75%  -> Video 75%
+     Scroll 100% -> Video 100%
+
+     NO AUTOPLAY
+     NO LOOP
+     NO INTERPOLATION DELAY
+
+     The video position follows scroll directly.
+     ============================================================ */
 
   useEffect(() => {
     const video = videoRef.current;
 
     if (!video) return;
 
+    let duration = 0;
+    let ready = false;
+
+    let targetProgress = 0;
     let rafId = null;
 
-    let targetTime = 0;
-    let currentTime = 0;
+    /* ------------------------------------------------------------
+       Get video duration
+       ------------------------------------------------------------ */
 
-    let videoReady = false;
-
-    /*
-     * ------------------------------------------------------------
-     * Clamp value
-     * ------------------------------------------------------------
-     */
-
-    const clamp = (value, min, max) => {
-      return Math.min(
-        Math.max(value, min),
-        max
-      );
-    };
-
-    /*
-     * ------------------------------------------------------------
-     * Metadata loaded
-     * ------------------------------------------------------------
-     */
-
-    const handleLoadedMetadata = () => {
+    const initializeVideo = () => {
       if (
         !video.duration ||
         !Number.isFinite(video.duration)
@@ -127,137 +73,97 @@ export default function Hero() {
         return;
       }
 
-      videoReady = true;
+      duration = video.duration;
+      ready = true;
 
-      const progress =
+      targetProgress =
         scrollYProgress.get();
 
-      targetTime =
-        progress * video.duration;
-
-      currentTime = targetTime;
-
-      video.currentTime = currentTime;
+      updateVideoFrame();
     };
 
-    /*
-     * ------------------------------------------------------------
-     * Scroll changed
-     *
-     * Only update TARGET.
-     *
-     * We don't seek immediately.
-     * ------------------------------------------------------------
-     */
+    /* ------------------------------------------------------------
+       Update target scroll progress
+       
+       IMPORTANT:
+       We only store the progress here.
+       We don't seek immediately.
+       ------------------------------------------------------------ */
 
     const handleScroll = (progress) => {
-      if (
-        !videoReady ||
-        !video.duration ||
-        !Number.isFinite(video.duration)
-      ) {
-        return;
-      }
-
-      targetTime = clamp(
-        progress * video.duration,
-        0,
-        Math.max(
-          0,
-          video.duration - 0.001
-        )
+      targetProgress = Math.min(
+        Math.max(progress, 0),
+        1
       );
     };
 
-    /*
-     * ------------------------------------------------------------
-     * Smooth video rendering
-     * ------------------------------------------------------------
-     */
+    /* ------------------------------------------------------------
+       Video frame renderer
+       
+       requestAnimationFrame keeps all seeking
+       synchronized with the browser's rendering cycle.
+       ------------------------------------------------------------ */
 
-    const renderVideo = () => {
+    const updateVideoFrame = () => {
       if (
-        videoReady &&
-        video.duration &&
-        Number.isFinite(video.duration)
+        ready &&
+        duration > 0 &&
+        Number.isFinite(duration)
       ) {
-        const difference =
-          targetTime - currentTime;
+        const newTime =
+          targetProgress *
+          Math.max(0, duration - 0.01);
 
         /*
-         * Smoothness factor.
-         *
-         * 0.16:
-         * Smooth but still responsive.
-         *
-         * Don't make this too low because
-         * that creates noticeable delay.
-         */
-
-        currentTime +=
-          difference * 0.16;
-
-        /*
-         * Snap when extremely close.
-         */
-
-        if (
-          Math.abs(difference) <
-          0.001
-        ) {
-          currentTime =
-            targetTime;
-        }
-
-        /*
-         * Avoid excessive video seeks.
-         *
-         * This is important for performance.
+         * Only seek if the frame actually changed.
          */
 
         if (
           Math.abs(
-            video.currentTime -
-              currentTime
-          ) > 0.025
+            video.currentTime - newTime
+          ) > 0.003
         ) {
-          video.currentTime =
-            currentTime;
+          try {
+            video.currentTime = newTime;
+          } catch {
+            // Ignore seek errors.
+          }
         }
       }
 
       rafId =
         requestAnimationFrame(
-          renderVideo
+          updateVideoFrame
         );
     };
 
-    /*
-     * ------------------------------------------------------------
-     * Video is scroll controlled.
-     *
-     * Do not autoplay.
-     * ------------------------------------------------------------
-     */
+    /* ------------------------------------------------------------
+       Video configuration
+       ------------------------------------------------------------ */
 
     video.pause();
 
+    video.autoplay = false;
+    video.loop = false;
+    video.muted = true;
+    video.playsInline = true;
+
     video.addEventListener(
       "loadedmetadata",
-      handleLoadedMetadata
+      initializeVideo
     );
 
     /*
-     * Metadata might already be loaded.
+     * Metadata may already be loaded.
      */
 
     if (video.readyState >= 1) {
-      handleLoadedMetadata();
+      initializeVideo();
     }
 
-    /*
-     * Listen to scroll.
-     */
+    /* ------------------------------------------------------------
+       Scroll listener
+       ------------------------------------------------------------ */
 
     const unsubscribe =
       scrollYProgress.on(
@@ -265,194 +171,260 @@ export default function Hero() {
         handleScroll
       );
 
-    /*
-     * Start ONE render loop.
-     */
+    /* ------------------------------------------------------------
+       Start frame loop
+       ------------------------------------------------------------ */
 
     rafId =
       requestAnimationFrame(
-        renderVideo
+        updateVideoFrame
       );
 
-    /*
-     * ------------------------------------------------------------
-     * Cleanup
-     * ------------------------------------------------------------
-     */
+    /* ------------------------------------------------------------
+       Cleanup
+       ------------------------------------------------------------ */
 
     return () => {
       unsubscribe();
 
       video.removeEventListener(
         "loadedmetadata",
-        handleLoadedMetadata
+        initializeVideo
       );
 
       if (rafId !== null) {
-        cancelAnimationFrame(
-          rafId
-        );
+        cancelAnimationFrame(rafId);
       }
     };
   }, [scrollYProgress]);
 
-  /*
-   * ============================================================
-   * RETRO
-   *
-   * Initial:
-   *     Visible
-   *
-   * First scroll:
-   *     Smoothly fades
-   *
-   * After:
-   *     Completely hidden
-   *
-   * Retro never comes back.
-   * ============================================================
-   */
+  /* ============================================================
+     RETRO
+     ============================================================ */
 
-  const retroOpacity =
-    useTransform(
-      scrollYProgress,
-      [0, 0.10, 0.16, 0.24],
-      [1, 1, 0.55, 0]
-    );
+  const retroOpacity = useTransform(
+    scrollYProgress,
+    [0, 0.08, 0.15, 0.24],
+    [1, 1, 0.55, 0]
+  );
 
-  const retroScale =
-    useTransform(
-      scrollYProgress,
-      [0, 0.24],
-      [1, 1.04]
-    );
+  const retroScale = useTransform(
+    scrollYProgress,
+    [0, 0.24],
+    [1, 1.04]
+  );
 
-  const retroY =
-    useTransform(
-      scrollYProgress,
-      [0, 0.24],
-      [0, -20]
-    );
+  const retroY = useTransform(
+    scrollYProgress,
+    [0, 0.24],
+    [0, -25]
+  );
 
-  /*
-   * ============================================================
-   * LUXURY
-   *
-   * Starts around 20%.
-   *
-   * Fully visible around 35%.
-   *
-   * Then slowly moves upward.
-   *
-   * It does NOT fade out.
-   * ============================================================
-   */
+  /* ============================================================
+     LUXURY
+     ============================================================ */
 
-  const luxuryOpacity =
-    useTransform(
-      scrollYProgress,
-      [0.18, 0.35],
-      [0, 1]
-    );
+  const luxuryOpacity = useTransform(
+    scrollYProgress,
+    [0.16, 0.32],
+    [0, 1]
+  );
 
-  const luxuryY =
-    useTransform(
-      scrollYProgress,
-      [0.18, 0.35, 1],
-      [35, 0, -180]
-    );
+  const luxuryY = useTransform(
+    scrollYProgress,
+    [0.16, 0.32, 0.72, 1],
+    [45, 0, -50, -180]
+  );
 
-  const luxuryScale =
-    useTransform(
-      scrollYProgress,
-      [0.18, 0.35, 1],
-      [0.96, 1, 0.92]
-    );
+  const luxuryScale = useTransform(
+    scrollYProgress,
+    [0.16, 0.32, 1],
+    [0.95, 1, 0.92]
+  );
 
-  /*
-   * ============================================================
-   * BACKGROUND OVERLAY
-   * ============================================================
-   */
+  /* ============================================================
+     END IMAGE
+     ============================================================ */
 
-  const overlayOpacity =
-    useTransform(
-      scrollYProgress,
-      [0, 0.50, 1],
-      [0.78, 0.56, 0.68]
-    );
+  const endImageOpacity = useTransform(
+    scrollYProgress,
+    [0.72, 0.84, 1],
+    [0, 0.55, 1]
+  );
 
-  /*
-   * ============================================================
-   * GRAIN
-   * ============================================================
-   */
+  const endImageScale = useTransform(
+    scrollYProgress,
+    [0.72, 1],
+    [1.08, 1]
+  );
 
-  const grainOpacity =
-    useTransform(
-      scrollYProgress,
-      [0, 0.50, 1],
-      [0.30, 0.14, 0.20]
-    );
+  const endImageY = useTransform(
+    scrollYProgress,
+    [0.72, 1],
+    [60, 0]
+  );
 
-  /*
-   * ============================================================
-   * SCROLL INDICATOR
-   * ============================================================
-   */
+  /* ============================================================
+     END IMAGE OVERLAY
+     ============================================================ */
 
-  const scrollIndicatorOpacity =
-    useTransform(
-      scrollYProgress,
-      [0, 0.60, 0.90, 1],
-      [1, 1, 0.35, 0]
-    );
+  const endOverlayOpacity = useTransform(
+    scrollYProgress,
+    [0.72, 0.90, 1],
+    [0, 0.25, 0.45]
+  );
+
+  /* ============================================================
+     BACKGROUND OVERLAY
+     ============================================================ */
+
+  const overlayOpacity = useTransform(
+    scrollYProgress,
+    [0, 0.35, 0.75, 1],
+    [0.78, 0.58, 0.62, 0.72]
+  );
+
+  /* ============================================================
+     GRAIN
+     ============================================================ */
+
+  const grainOpacity = useTransform(
+    scrollYProgress,
+    [0, 0.35, 0.75, 1],
+    [0.30, 0.14, 0.16, 0.10]
+  );
+
+  /* ============================================================
+     SCROLL INDICATOR
+     ============================================================ */
+
+  const scrollIndicatorOpacity = useTransform(
+    scrollYProgress,
+    [0, 0.55, 0.82, 1],
+    [1, 1, 0.25, 0]
+  );
 
   return (
     <section
       ref={sectionRef}
-      className="relative h-[200vh] bg-ink"
+      className="
+        relative
+        h-[200vh]
+        bg-ink
+      "
     >
+
       {/* ======================================================
           STICKY HERO
       ======================================================= */}
 
-      <div className="sticky top-0 h-screen overflow-hidden">
+      <div
+        className="
+          sticky
+          top-0
+          h-screen
+          w-full
+          overflow-hidden
+          bg-black
+        "
+      >
 
         {/* ====================================================
-            BACKGROUND VIDEO
+            SCROLL KEYFRAME VIDEO
 
-            Scroll controlled only.
-            No autoplay.
-            No loop.
+            NOT AUTOPLAY
+            NOT LOOP
+            SCROLL CONTROLS TIMELINE
         ===================================================== */}
 
         <video
           ref={videoRef}
-          className="absolute inset-0 h-full w-full object-cover"
+          className="
+            absolute
+            inset-0
+            h-full
+            w-full
+            object-cover
+          "
           src="/hero-video.mp4"
           muted
           playsInline
           preload="auto"
+          controls={false}
           aria-hidden="true"
         />
 
         {/* ====================================================
-            BASE DARK OVERLAY
+            BASE OVERLAY
         ===================================================== */}
 
-        <div className="absolute inset-0 bg-black/30" />
+        <div
+          className="
+            pointer-events-none
+            absolute
+            inset-0
+            bg-black/30
+          "
+        />
 
         {/* ====================================================
-            CINEMATIC GRADIENT
+            CINEMATIC OVERLAY
         ===================================================== */}
 
         <motion.div
           style={{
-            opacity:
-              overlayOpacity,
+            opacity: overlayOpacity,
           }}
-          className="absolute inset-0 bg-gradient-to-b from-black/55 via-black/20 to-black/75"
+          className="
+            pointer-events-none
+            absolute
+            inset-0
+            bg-gradient-to-b
+            from-black/55
+            via-black/20
+            to-black/75
+          "
+        />
+
+        {/* ====================================================
+            END IMAGE
+        ===================================================== */}
+
+        <motion.img
+          src="/hero-end.jpg"
+          alt=""
+          draggable={false}
+          style={{
+            opacity: endImageOpacity,
+            scale: endImageScale,
+            y: endImageY,
+          }}
+          className="
+            pointer-events-none
+            absolute
+            inset-0
+            h-full
+            w-full
+            object-cover
+            will-change-transform
+          "
+          aria-hidden="true"
+        />
+
+        {/* ====================================================
+            END IMAGE OVERLAY
+        ===================================================== */}
+
+        <motion.div
+          style={{
+            opacity: endOverlayOpacity,
+          }}
+          className="
+            pointer-events-none
+            absolute
+            inset-0
+            bg-black
+          "
         />
 
         {/* ====================================================
@@ -461,17 +433,35 @@ export default function Hero() {
 
         <motion.div
           style={{
-            opacity:
-              grainOpacity,
+            opacity: grainOpacity,
           }}
-          className="pointer-events-none absolute inset-0 z-20 mix-blend-overlay grain"
+          className="
+            pointer-events-none
+            absolute
+            inset-0
+            z-20
+            mix-blend-overlay
+            grain
+          "
         />
 
         {/* ====================================================
             HERO CONTENT
         ===================================================== */}
 
-        <div className="relative z-10 flex h-full items-center justify-center px-6 text-center">
+        <div
+          className="
+            relative
+            z-10
+            flex
+            h-full
+            w-full
+            items-center
+            justify-center
+            px-6
+            text-center
+          "
+        >
 
           {/* ==================================================
               RETRO
@@ -480,32 +470,44 @@ export default function Hero() {
           {heroStage === 0 && (
             <motion.div
               key="retro"
-              initial={{
-                opacity: 0,
-                scale: 0.98,
-              }}
-              animate={{
-                opacity: 1,
-                scale: 1,
-              }}
-              transition={{
-                duration: 0.35,
-                ease: "easeOut",
-              }}
               style={{
-                opacity:
-                  retroOpacity,
-                scale:
-                  retroScale,
+                opacity: retroOpacity,
+                scale: retroScale,
                 y: retroY,
               }}
-              className="absolute flex flex-col items-center will-change-transform"
+              className="
+                absolute
+                flex
+                flex-col
+                items-center
+                will-change-transform
+              "
             >
-              <span className="mb-4 text-[11px] font-medium uppercase tracking-[0.4em] text-mist">
+              <span
+                className="
+                  mb-4
+                  text-[10px]
+                  font-medium
+                  uppercase
+                  tracking-[0.3em]
+                  text-mist
+                  sm:text-[11px]
+                  sm:tracking-[0.4em]
+                "
+              >
                 Tirunelveli · Since 2026
               </span>
 
-              <h1 className="font-display text-[20vw] leading-[0.82] text-bone sm:text-[15vw] lg:text-[11vw]">
+              <h1
+                className="
+                  font-display
+                  text-[20vw]
+                  leading-[0.82]
+                  text-bone
+                  sm:text-[15vw]
+                  lg:text-[11vw]
+                "
+              >
                 Retro
               </h1>
             </motion.div>
@@ -519,27 +521,65 @@ export default function Hero() {
             <motion.div
               key="luxury"
               style={{
-                opacity:
-                  luxuryOpacity,
+                opacity: luxuryOpacity,
                 y: luxuryY,
-                scale:
-                  luxuryScale,
+                scale: luxuryScale,
               }}
-              className="absolute flex flex-col items-center will-change-transform"
+              className="
+                absolute
+                flex
+                max-w-[95vw]
+                flex-col
+                items-center
+                will-change-transform
+              "
             >
-              <h2 className="font-display text-[14vw] leading-[0.82] text-bone sm:text-[11vw] lg:text-[8vw]">
+              <h2
+                className="
+                  font-display
+                  text-[14vw]
+                  leading-[0.82]
+                  text-bone
+                  sm:text-[11vw]
+                  lg:text-[8vw]
+                "
+              >
                 Luxury
               </h2>
 
-              <p className="mt-5 font-display text-[9vw] italic leading-[0.9] text-bone sm:text-[6vw] lg:text-[4.5vw]">
+              <p
+                className="
+                  mt-5
+                  font-display
+                  text-[9vw]
+                  italic
+                  leading-[0.9]
+                  text-bone
+                  sm:text-[6vw]
+                  lg:text-[4.5vw]
+                "
+              >
                 Made Affordable
               </p>
 
-              <span className="mt-5 text-[10px] font-medium uppercase tracking-[0.35em] text-mist sm:text-[11px]">
+              <span
+                className="
+                  mt-5
+                  max-w-[90vw]
+                  text-[9px]
+                  font-medium
+                  uppercase
+                  tracking-[0.25em]
+                  text-mist
+                  sm:text-[11px]
+                  sm:tracking-[0.35em]
+                "
+              >
                 Cut for the everyday. Priced for everyone.
               </span>
             </motion.div>
           )}
+
         </div>
 
         {/* ====================================================
@@ -551,9 +591,26 @@ export default function Hero() {
             opacity:
               scrollIndicatorOpacity,
           }}
-          className="absolute inset-x-0 bottom-8 z-30 flex flex-col items-center gap-2 text-mist"
+          className="
+            absolute
+            inset-x-0
+            bottom-8
+            z-30
+            flex
+            flex-col
+            items-center
+            gap-2
+            text-mist
+          "
         >
-          <span className="text-[10px] uppercase tracking-[0.3em]">
+          <span
+            className="
+              text-[9px]
+              uppercase
+              tracking-[0.3em]
+              sm:text-[10px]
+            "
+          >
             Scroll
           </span>
 
